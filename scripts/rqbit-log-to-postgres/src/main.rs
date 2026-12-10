@@ -45,7 +45,7 @@ struct LogRow {
     torrent_id: Option<u16>,
     peer: Option<String>,
     peer_port: Option<u16>,
-    peer_kind: Option<&'static str>,
+    peer_kind: Option<PeerKind>,
     span: Option<String>,
     spans: Option<String>,
     fields: String,
@@ -342,7 +342,24 @@ fn torrent_id_from_span(span: &serde_json::Map<String, Value>) -> Option<u16> {
 #[derive(Default)]
 struct ManagePeerInfo {
     addr: Option<SocketAddr>,
-    kind: Option<&'static str>,
+    kind: Option<PeerKind>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PeerKind {
+    Tcp,
+    Utp,
+    Socks,
+}
+
+impl PeerKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Utp => "utp",
+            Self::Socks => "socks",
+        }
+    }
 }
 
 fn manage_peer_info(object: &serde_json::Map<String, Value>) -> ManagePeerInfo {
@@ -385,16 +402,16 @@ fn manage_peer_addr_from_span(span: &serde_json::Map<String, Value>) -> Option<S
     span.get("peer")?.as_str()?.parse().ok()
 }
 
-fn manage_peer_kind_from_span(span: &serde_json::Map<String, Value>) -> Option<&'static str> {
+fn manage_peer_kind_from_span(span: &serde_json::Map<String, Value>) -> Option<PeerKind> {
     let kind = span
         .get("peer_kind")
         .or_else(|| span.get("kind"))?
         .as_str()?;
 
     match kind {
-        "tcp" => Some("tcp"),
-        "utp" | "uTP" => Some("utp"),
-        "socks" => Some("socks"),
+        "tcp" => Some(PeerKind::Tcp),
+        "utp" | "uTP" => Some(PeerKind::Utp),
+        "socks" => Some(PeerKind::Socks),
         _ => None,
     }
 }
@@ -408,7 +425,7 @@ fn write_copy_row(copy: &mut CopyInWriter, line_no: u64, row: &LogRow) -> Result
         row.torrent_id.map(|id| id.to_string()),
         row.peer.clone(),
         row.peer_port.map(|port| port.to_string()),
-        row.peer_kind.map(str::to_owned),
+        row.peer_kind.map(|kind| kind.as_str().to_owned()),
         row.span.clone(),
         row.spans.clone(),
         Some(row.fields.clone()),
@@ -475,4 +492,29 @@ impl SqlTableName {
 
 fn quote_ident(input: &str) -> String {
     format!(r#""{}""#, input.replace('"', "\"\""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_kind_preserves_log_and_database_values() {
+        for (input, expected, stored) in [
+            ("tcp", PeerKind::Tcp, "tcp"),
+            ("utp", PeerKind::Utp, "utp"),
+            ("uTP", PeerKind::Utp, "utp"),
+            ("socks", PeerKind::Socks, "socks"),
+        ] {
+            let span = serde_json::json!({"kind": input});
+            let kind = manage_peer_kind_from_span(span.as_object().unwrap()).unwrap();
+            assert_eq!(kind, expected);
+            assert_eq!(kind.as_str(), stored);
+        }
+        let unknown_span = serde_json::json!({"peer_kind": "future", "kind": "tcp"});
+        assert_eq!(
+            manage_peer_kind_from_span(unknown_span.as_object().unwrap()),
+            None
+        );
+    }
 }
