@@ -115,13 +115,13 @@ lru = "0.19"
 mdns-sd = "0.22"
 memchr = "2"
 memmap2 = "0.9"
-metrics-exporter-prometheus = { version = "0.18", default-features = false }
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 mime_guess = { version = "2", default-features = false }
 network-interface = "2"
 nix = "0.32"
 notify = "9"
 openssl = "0.10"
-parking_lot = "0.12"
+parking_lot = "0.13"
 parse_duration = "2"
 pollster = "1"
 quick-xml = "0.42"
