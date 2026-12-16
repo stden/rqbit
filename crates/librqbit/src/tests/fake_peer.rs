@@ -29,7 +29,7 @@ use crate::{
     Session, SessionOptions, create_torrent,
     limits::LimitsConfig,
     spawn_utils::BlockingSpawner,
-    tests::test_util::{create_default_random_dir_with_torrents, setup_test_logging},
+    tests::test_util::{create_default_random_dir_with_torrents, setup_test_logging, wait_until},
     torrent_state::ManagedTorrentHandle,
 };
 
@@ -456,7 +456,18 @@ async fn test_fake_peer_downloads_a_block_from_a_seeder() -> anyhow::Result<()> 
         let pieces = peer.expect_pieces(1, Duration::from_secs(10)).await?;
         assert_eq!((pieces[0].0, pieces[0].1), (1, BLOCK));
         assert_eq!(pieces[0].2, seed.block(1, BLOCK, BLOCK));
-        assert_eq!(uploaded(&seed), BLOCK as u64);
+        // The seeder counts a block only after its write returns, so the peer can already hold
+        // the block while the counter still lags behind. Wait for the counter to catch up.
+        let expected = BLOCK as u64;
+        wait_until(
+            || {
+                let got = uploaded(&seed);
+                anyhow::ensure!(got == expected, "uploaded {got}, expected {expected}");
+                Ok(())
+            },
+            Duration::from_secs(10),
+        )
+        .await?;
         Ok(())
     })
     .await
