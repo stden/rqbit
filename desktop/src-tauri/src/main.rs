@@ -30,14 +30,48 @@ use parking_lot::RwLock;
 use serde::Serialize;
 use tracing::{debug_span, error, info, warn};
 
-struct StateShared {
-    config: config::RqbitDesktopConfig,
-    api: Option<Api>,
+enum StateShared {
+    Unconfigured,
+    Offline(RqbitDesktopConfig),
+    Running {
+        config: RqbitDesktopConfig,
+        api: Api,
+    },
+}
+
+impl StateShared {
+    fn take_api(&mut self) -> Option<Api> {
+        let previous = std::mem::replace(self, Self::Unconfigured);
+        match previous {
+            Self::Running { config, api } => {
+                *self = Self::Offline(config);
+                Some(api)
+            }
+            Self::Unconfigured | Self::Offline(_) => {
+                *self = previous;
+                None
+            }
+        }
+    }
+
+    fn current_state(&self) -> CurrentState {
+        match self {
+            Self::Unconfigured => CurrentState::default(),
+            Self::Offline(config) => CurrentState {
+                config: Some(config.clone()),
+                configured: false,
+            },
+            Self::Running { config, .. } => CurrentState {
+                config: Some(config.clone()),
+                configured: true,
+            },
+        }
+    }
 }
 
 struct State {
     config_filename: String,
-    shared: Arc<RwLock<Option<StateShared>>>,
+    shared: Arc<RwLock<StateShared>>,
     init_logging: InitLoggingResult,
 }
 
@@ -204,11 +238,14 @@ impl State {
                     e
                 })
                 .ok();
-            let shared = Arc::new(RwLock::new(Some(StateShared { config, api })));
+            let shared = match api {
+                Some(api) => StateShared::Running { config, api },
+                None => StateShared::Offline(config),
+            };
 
             return Self {
                 config_filename,
-                shared,
+                shared: Arc::new(RwLock::new(shared)),
                 init_logging,
             };
         }
@@ -216,30 +253,29 @@ impl State {
         Self {
             config_filename,
             init_logging,
-            shared: Arc::new(RwLock::new(None)),
+            shared: Arc::new(RwLock::new(StateShared::Unconfigured)),
         }
     }
 
     fn api(&self) -> Result<Api, ApiError> {
         let g = self.shared.read();
-        g.as_ref()
-            .and_then(|a| a.api.clone())
-            .with_status_error(StatusCode::FAILED_DEPENDENCY, "not configured")
+        let api = match &*g {
+            StateShared::Running { api, .. } => Some(api.clone()),
+            StateShared::Unconfigured | StateShared::Offline(_) => None,
+        };
+        api.with_status_error(StatusCode::FAILED_DEPENDENCY, "not configured")
     }
 
     async fn configure(&self, config: RqbitDesktopConfig) -> Result<(), ApiError> {
         {
             let g = self.shared.read();
-            if let Some(shared) = g.as_ref()
-                && shared.api.is_some()
-                && shared.config == config
-            {
+            if matches!(&*g, StateShared::Running { config: current, .. } if current == &config) {
                 // The config didn't change, and the API is running, nothing to do.
                 return Ok(());
             }
         }
 
-        let existing = self.shared.write().as_mut().and_then(|s| s.api.take());
+        let existing = self.shared.write().take_api();
 
         if let Some(api) = existing {
             api.session().stop().await;
@@ -251,10 +287,7 @@ impl State {
         }
 
         let mut g = self.shared.write();
-        *g = Some(StateShared {
-            config,
-            api: Some(api),
-        });
+        *g = StateShared::Running { config, api };
         Ok(())
     }
 }
@@ -272,14 +305,7 @@ fn config_default() -> config::RqbitDesktopConfig {
 
 #[tauri::command]
 fn config_current(state: tauri::State<'_, State>) -> CurrentState {
-    let g = state.shared.read();
-    match &*g {
-        Some(s) => CurrentState {
-            config: Some(s.config.clone()),
-            configured: s.api.is_some(),
-        },
-        None => Default::default(),
-    }
+    state.shared.read().current_state()
 }
 
 #[tauri::command]
@@ -464,4 +490,23 @@ fn main() {
         .build()
         .expect("couldn't set up tokio runtime")
         .block_on(start())
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn offline_session_keeps_saved_config_visible() {
+        let config = RqbitDesktopConfig::default();
+        let mut state = StateShared::Offline(config.clone());
+        assert!(state.take_api().is_none());
+        let current = state.current_state();
+        assert!(!current.configured);
+        assert!(current.config.as_ref() == Some(&config));
+
+        let current = StateShared::Unconfigured.current_state();
+        assert!(!current.configured);
+        assert!(current.config.is_none());
+    }
 }
