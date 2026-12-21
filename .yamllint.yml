@@ -1,0 +1,13 @@
+extends: default
+
+ignore: |
+  target/
+  node_modules/
+  crates/librqbit/webui/node_modules/
+  desktop/node_modules/
+
+rules:
+  line-length: disable
+  document-start: disable
+  truthy:
+    check-keys: false

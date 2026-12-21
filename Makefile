@@ -118,3 +118,10 @@ release-linux-armv7:
 	TARGET_SNAKE_UPPER_CASE=ARMV7_UNKNOWN_LINUX_MUSLEABIHF \
 	CROSS_COMPILE_PREFIX=armv7-linux-musleabihf \
 	$(MAKE) release-linux-current-target
+
+.PHONY: lint
+lint:
+	yamllint .github/workflows docker/compose-examples .yamllint.yml .hadolint.yaml .pre-commit-config.yaml
+	actionlint -shellcheck=shellcheck .github/workflows/*.yml
+	hadolint docker/Dockerfile docker/Dockerfile.xx
+	shellcheck -S warning scripts/publish.sh

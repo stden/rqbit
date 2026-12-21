@@ -85,7 +85,6 @@ jobs:
             usr-local-cargo-registry-index
             src-target
           key: docker-xx-v1-${{ matrix.platform }}-release
-          save-always: true
 
       - name: inject cache into docker
         uses: reproducible-containers/buildkit-cache-dance@v3.4.0

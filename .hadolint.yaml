@@ -1,0 +1,6 @@
+ignored:
+  # Upstream Dockerfile.xx uses unpinned tonistiigi/xx stage and copies its filesystem as documented.
+  - DL3006
+  - DL3067
+  # apk packages are intentionally unpinned in upstream Dockerfile.xx.
+  - DL3018

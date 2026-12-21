@@ -1,0 +1,44 @@
+name: Lint infra
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install yamllint
+        run: pipx install yamllint
+
+      - name: Install actionlint
+        run: |
+          mkdir -p "${RUNNER_TEMP}/bin"
+          curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash -o "${RUNNER_TEMP}/download-actionlint.sh"
+          bash "${RUNNER_TEMP}/download-actionlint.sh" "" "${RUNNER_TEMP}/bin"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      - name: Install hadolint
+        run: |
+          mkdir -p "${RUNNER_TEMP}/bin"
+          curl -sSfL -o "${RUNNER_TEMP}/bin/hadolint" https://github.com/hadolint/hadolint/releases/latest/download/hadolint-Linux-x86_64
+          chmod +x "${RUNNER_TEMP}/bin/hadolint"
+
+      - name: Lint YAML files
+        run: git ls-files -z '*.yml' '*.yaml' | xargs -0 -r yamllint
+
+      - name: Lint GitHub Actions workflows
+        run: actionlint -shellcheck=shellcheck .github/workflows/*.yml
+
+      - name: Lint Dockerfiles
+        run: hadolint docker/Dockerfile docker/Dockerfile.xx
+
+      - name: Lint shell scripts
+        run: git ls-files -z '*.sh' | xargs -0 -r shellcheck -S warning
